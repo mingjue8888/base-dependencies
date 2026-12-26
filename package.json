@@ -1,20 +1,15 @@
 {
   "name": "@mingjue8888/base-dependencies",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "repository": "github:mingjue8888/base-dependencies",
   "dependencies": {
-    "@types/bcrypt": "^6.0.0",
-    "@types/lodash": "^4.17.27",
     "@types/node": "^26.6.6",
-    "bcrypt": "^6.0.0",
     "console-log-colors": "^0.5.0",
     "dayjs": "^1.11.23",
     "delay": "^7.0.0",
     "dotenv": "^18.0.10",
     "joi": "^18.3.2",
     "json-stringify-pretty-compact": "^4.0.0",
-    "lodash": "^4.18.1",
-    "rxjs": "^7.8.2",
     "typescript": "^7.0.2",
     "winston": "^3.19.0"
   }

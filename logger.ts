@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./dotenv";
 import color from "console-log-colors";
 import Joi from "joi";
 import winston from "winston";
