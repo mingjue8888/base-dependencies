@@ -1,6 +1,6 @@
 {
   "name": "@mingjue8888/base-dependencies",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "repository": "github:mingjue8888/base-dependencies",
   "dependencies": {
     "@types/node": "^26.6.6",

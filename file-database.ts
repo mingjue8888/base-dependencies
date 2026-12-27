@@ -3,58 +3,64 @@ import fs from "node:fs";
 import dayjs from "./dayjs";
 
 export const FileDatabase = <T extends object>(file: string) => ({
-    getSource: () =>
+    getDatabase: () =>
         fs.promises
             .readFile(file, "utf8")
             .catch(() => "{}")
             .then(text => JSON.parse(text, (key, value) =>
                 key.endsWith("Date") ? new Date(value) : value) as Record<string, T>),
 
-    getItems: () =>
-        FileDatabase(file)
-            .getSource()
-            .then(source => Object.values(source) as T[]),
-
-    exist: (id: string) =>
-        FileDatabase(file)
-            .getSource()
-            .then(source => Reflect.has(source, id)),
-
-    coverSource: (source: Record<string, T>) =>
+    setDatabase: (newState: Record<string, T>) =>
         fs.promises
             .writeFile(file,
-                stringify(source, {
+                stringify(newState, {
                     maxLength: 256,
                     indent: 2,
                     replacer: (key, value) =>  key.endsWith("Date") ? dayjs(value).tz().format() : value
                 }),"utf8"),
 
-    addItem: (value: T, getId: (v: T) => string) =>
+    getItem: (id: string) =>
         FileDatabase(file)
-            .getSource()
-            .then(stored => (stored[getId(value)] = value, stored))
-            .then(newState => FileDatabase(file).coverSource(newState)),
+            .getDatabase()
+            .then(stored => stored[id] as T),
 
-    addItems: (values: T[], getId: (v: T) => string) =>
+    getItems: () =>
         FileDatabase(file)
-            .getSource()
-            .then(stored => (values.forEach(v => stored[getId(v)] = v), stored))
-            .then(newState => FileDatabase(file).coverSource(newState)),
+            .getDatabase()
+            .then(stored => Object.values(stored) as T[]),
 
-    delItem: (id: string) =>
+    exist: (id: string) =>
         FileDatabase(file)
-            .getSource()
-            .then(stored => (Reflect.deleteProperty(stored, id), stored))
-            .then(newState => FileDatabase(file).coverSource(newState)),
-
-    delItems: (ids: string[]) =>
-        FileDatabase(file)
-            .getSource()
-            .then(stored => (ids.forEach(id => Reflect.deleteProperty(stored, id)), stored))
-            .then(newState => FileDatabase(file).coverSource(newState)),
+            .getDatabase()
+            .then(stored => Reflect.has(stored, id)),
 
     difference: (ids: string[]) =>
         FileDatabase(file)
-            .getSource()
+            .getDatabase()
             .then(stored => ids.filter(id => !Reflect.has(stored, id))),
+
+    addItem: (value: T, getId: (v: T) => string) =>
+        FileDatabase(file)
+            .getDatabase()
+            .then(stored => (stored[getId(value)] = value, stored))
+            .then(newState => FileDatabase(file).setDatabase(newState)),
+
+    addItems: (values: T[], getId: (v: T) => string) =>
+        FileDatabase(file)
+            .getDatabase()
+            .then(stored => (values.forEach(v => stored[getId(v)] = v), stored))
+            .then(newState => FileDatabase(file).setDatabase(newState)),
+
+    delItem: (id: string) =>
+        FileDatabase(file)
+            .getDatabase()
+            .then(stored => (Reflect.deleteProperty(stored, id), stored))
+            .then(newState => FileDatabase(file).setDatabase(newState)),
+
+    delItems: (ids: string[]) =>
+        FileDatabase(file)
+            .getDatabase()
+            .then(stored => (ids.forEach(id => Reflect.deleteProperty(stored, id)), stored))
+            .then(newState => FileDatabase(file).setDatabase(newState)),
+
 });
