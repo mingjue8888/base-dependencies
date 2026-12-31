@@ -1,8 +1,9 @@
+import effect from "@mingjue8888/functional-programming/effect";
 import stringify from "json-stringify-pretty-compact";
 import fs from "node:fs";
 import dayjs from "./dayjs";
 
-export const FileDatabase = <T extends object>(file: string) => ({
+const FileDatabase = <T extends object>(file: string) => ({
     getDatabase: () =>
         fs.promises
             .readFile(file, "utf8")
@@ -42,25 +43,27 @@ export const FileDatabase = <T extends object>(file: string) => ({
     addItem: (value: T, getId: (v: T) => string) =>
         FileDatabase(file)
             .getDatabase()
-            .then(stored => (stored[getId(value)] = value, stored))
+            .then(effect(stored => stored[getId(value)] = value))
             .then(newState => FileDatabase(file).setDatabase(newState)),
 
     addItems: (values: T[], getId: (v: T) => string) =>
         FileDatabase(file)
             .getDatabase()
-            .then(stored => (values.forEach(v => stored[getId(v)] = v), stored))
+            .then(effect(stored => values.forEach(v => stored[getId(v)] = v)))
             .then(newState => FileDatabase(file).setDatabase(newState)),
 
     delItem: (id: string) =>
         FileDatabase(file)
             .getDatabase()
-            .then(stored => (Reflect.deleteProperty(stored, id), stored))
+            .then(effect(stored => Reflect.deleteProperty(stored, id)))
             .then(newState => FileDatabase(file).setDatabase(newState)),
 
     delItems: (ids: string[]) =>
         FileDatabase(file)
             .getDatabase()
-            .then(stored => (ids.forEach(id => Reflect.deleteProperty(stored, id)), stored))
+            .then(effect(stored => ids.forEach(id => Reflect.deleteProperty(stored, id))))
             .then(newState => FileDatabase(file).setDatabase(newState)),
 
 });
+
+export default FileDatabase;
