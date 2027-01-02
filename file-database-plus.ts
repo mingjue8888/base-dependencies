@@ -1,5 +1,6 @@
 import asyncEffect from "@mingjue8888/functional-programming/async-effect";
 import effect from "@mingjue8888/functional-programming/effect";
+import tryCatch from "@mingjue8888/functional-programming/either";
 import lodash from "@mingjue8888/functional-programming/lodash";
 import stringify from "json-stringify-pretty-compact";
 import fs from "node:fs";
@@ -25,47 +26,55 @@ type Index =
 type Indexes =
     Record<IndexName, Index>;
 
-const toSortedKey = <T extends object>(
+const defaultIndexes = (folder: string): Indexes => ({
+   ["id"]: { file: path.join(folder, `./idx_id.json`), compoundIndexes: ["getId($)"], version: 1 },
+});
+
+export const toSortedKey = <T extends object>(
     compoundIndexes: string[],
-    item: T,
-    getId: <T extends object>(item: T) => Id
+    $: T,
+    getId: ($: T) => Id
 ) =>
-    ob
-        .toBufferKey(new Function("$", "getId", "dayjs", `return [${[...compoundIndexes, getId(item)].join(",")}]`)(item, getId, dayjs))
-        .toString("hex");
+    tryCatch(() => compoundIndexes.at(-1) === "getId($)" ? compoundIndexes : [...compoundIndexes, "getId($)"])
+        .map(compoundIdxes => compoundIdxes.map(s => s.endsWith("Date") ? `dayjs(${s}).toDate().getTime()` : s))
+        .map(compoundIdxes => compoundIdxes.join(","))
+        .map(csv => `return ob.toBufferKey([${csv}]).toString("hex")`)
+        .map(fnBody => new Function("ob", "$", "getId", "dayjs", fnBody)(ob, $, getId, dayjs))
+        .get();
 
-const FileDatabase = <T extends object>(folder: string, getId: <T extends object>(item: T) => Id) => ({
-    assertDatabase: () =>
-        fs.promises
-            .mkdir(folder, { recursive: true }),
+const FileDatabase = <T extends object>(folder: string, getId: (item: T) => Id) => ({
+    assertFolder: () =>
+        tryCatch(() => {
+            fs.mkdirSync(folder, { recursive: true });
+        }),
 
-    getIndexes: (): Promise<Indexes> =>
+    assertIndexes: () =>
         FileDatabase(folder, getId)
-            .assertDatabase()
-            .then(() => path.join(folder, `./indexes.json`))
-            .then(file =>
-                fs.promises
-                    .readFile(file, "utf8")
-                    .catch(() => "{}")
-                    .then(text => JSON.parse(text) as Indexes))
-            .then(indexes =>
-                Reflect.has(indexes, "id") ? Promise.resolve(indexes) :
-                    FileDatabase(folder, getId)
-                        .addIndex("id", [], 1)
-                        .then(() => FileDatabase(folder, getId).getIndexes())),
+            .assertFolder()
+            .map(() => path.join(folder, `./idxes.json`))
+            .map(file => fs.readFileSync(file, "utf8"))
+            .map(text => JSON.parse(text) as Indexes)
+            .orElse(() => tryCatch(() => defaultIndexes(folder))
+                .map(effect(indexes => FileDatabase(folder, getId).setIndexes(indexes)))
+                .get()),
+
+    assertDatabase: () => Promise.resolve(
+        FileDatabase(folder, getId)
+            .assertIndexes()
+            .get()
+    ),
 
     setIndexes: (newState: Indexes) =>
         FileDatabase(folder, getId)
-            .assertDatabase()
-            .then(() => path.join(folder, `./indexes.json`))
-            .then(file => fs.promises
-                .writeFile(file, stringify(newState, { maxLength: 256, indent: 2}), "utf8")),
+            .assertFolder()
+            .map(() => fs.writeFileSync(
+                path.join(folder, `./idxes.json`), stringify(newState, { maxLength: 128, indent: 2}), "utf8")),
 
     addIndex: (name: IndexName, compoundIndexes: string[], version: number) =>
         FileDatabase(folder, getId)
-            .getIndexes()
-            .then(indexes => indexes[name]?.version < version
-                ? Promise.resolve({ file: path.join(folder, `./index_${name}.json`), compoundIndexes, version } as Index)
+            .assertDatabase()
+            .then(indexes => (indexes[name]?.version ?? 0) < version
+                ? Promise.resolve({ file: path.join(folder, `./idx_${name}.json`), compoundIndexes, version } as Index)
                     .then(effect(index => indexes[name] = index))
                     .then(asyncEffect(() => FileDatabase(folder, getId).setIndexes(indexes)))
                     .then(index => FileDatabase(folder, getId).refreshIndex(index))
@@ -74,29 +83,37 @@ const FileDatabase = <T extends object>(folder: string, getId: <T extends object
 
     getIndex: (name: IndexName) =>
         FileDatabase(folder, getId)
-            .getIndexes()
+            .assertDatabase()
             .then(indexes => indexes[name]),
 
     delIndex: (name: IndexName) =>
         FileDatabase(folder, getId)
-            .getIndexes()
+            .assertDatabase()
             .then(effect(indexes => fs.rmSync(indexes[name].file)))
             .then(effect(indexes => Reflect.deleteProperty(indexes, name)))
             .then(indexes => FileDatabase(folder, getId).setIndexes(indexes)),
 
     getIndexData: (idx: Index) =>
-        fs.promises
-            .readFile(idx.file, "utf8")
-            .catch(() => "{}")
-            .then(text => JSON.parse(text) as IndexData),
+        tryCatch(() => fs.readFileSync(idx.file, "utf8"))
+            .orElse(() => "{}")
+            .map(text => JSON.parse(text) as IndexData),
 
     setIndexData: (idx: Index, items: T[]) =>
         FileDatabase(folder, getId)
             .getIndexData(idx)
-            .then(effect(indexData =>
+            .map(effect(indexData =>
+                Object.entries(indexData)
+                    .forEach(([key, val]) =>
+                        items.some(item => getId(item) === val) && Reflect.deleteProperty(indexData, key))))
+            .map(effect(indexData =>
                 items.forEach(item => indexData[toSortedKey(idx.compoundIndexes, item, getId)] = getId(item))))
-            .then(indexData => fs.promises
-                .writeFile(idx.file, stringify(indexData, { maxLength: 256, indent: 2}), "utf8")),
+            .map(indexData => Object.fromEntries(
+                Object
+                    .keys(indexData)
+                    .sort()
+                    .map(key => [key, indexData[key]])))
+            .map(indexData => fs
+                .writeFileSync(idx.file, stringify(indexData, { maxLength: 256, indent: 2}), "utf8")),
 
     refreshIndex: (idx: Index) =>
         fs.promises
@@ -106,15 +123,22 @@ const FileDatabase = <T extends object>(folder: string, getId: <T extends object
                 .map(file => file.name
                     .replace("data_", "")
                     .replace(".json", "")))
-            .then(ids => lodash
-                .chunk(ids, 1024)
-                .map(ids2 =>
-                    Promise.all(ids2.map(id => FileDatabase(folder, getId).getItem(id)))
-                        .then(items => FileDatabase(folder, getId).setIndexData(idx, items)))),
+            .then(ids => lodash.chunk(ids, 1024)
+                .map(group =>
+                    Promise.all(group.map(id => FileDatabase(folder, getId).getItem(id)))
+                        .then(items =>
+                            FileDatabase(folder, getId)
+                                .setIndexData(idx, items)))),
 
     addItems: (items: T[]) =>
         FileDatabase(folder, getId)
             .assertDatabase()
+            .then(indexes => Object.values(indexes))
+            .then(indexes => indexes.map(idx =>
+                FileDatabase(folder, getId)
+                    .setIndexData(idx, items)
+                    .toPromise()))
+            .then(ps => Promise.all(ps))
             .then(() => items.map(item =>
                 fs.promises
                     .writeFile(path.join(folder, `data_${getId(item)}.json`),
@@ -122,11 +146,6 @@ const FileDatabase = <T extends object>(folder: string, getId: <T extends object
                             (key, value) =>
                                 key.endsWith("Date") ? dayjs(value).tz().format() : value, 2), "utf8"))
             )
-            .then(ps => Promise.all(ps))
-            .then(() => FileDatabase(folder, getId)
-                .getIndexes()
-                .then(indexes => Object.values(indexes)
-                        .map(index => FileDatabase(folder, getId).setIndexData(index, items))))
             .then(ps => Promise.all(ps).then(() => {})),
 
     addItem: (item: T) =>
@@ -139,7 +158,8 @@ const FileDatabase = <T extends object>(folder: string, getId: <T extends object
             .then(index =>
                 FileDatabase(folder, getId)
                     .getIndexData(index)
-                    .then(indexData => Object.values(indexData).some(x => x === id))),
+                    .map(indexData => Object.values(indexData).some(x => x === id))
+                    .getOrElse(() => false)),
 
     getItem: (id: Id) =>
         FileDatabase(folder, getId)
@@ -152,20 +172,22 @@ const FileDatabase = <T extends object>(folder: string, getId: <T extends object
                     .then(text => JSON.parse(text, (key, value) =>
                         key.endsWith("Date") ? new Date(value) : value) as T)),
 
-    findItems: (page: number, size: number) =>
+    findItems: (page: number, size: number, sort: "asc" | "desc") =>
         FileDatabase(folder, getId)
-            .findItemsByIndex(page, size, "id"),
+            .findItemsByIndex(page, size, "id", sort),
 
-    findItemsByIndex: (page: number, size: number, name: IndexName) =>
+    findItemsByIndex: (page: number, size: number, name: IndexName, sort: "asc" | "desc") =>
         FileDatabase(folder, getId)
             .getIndex(name)
             .then(index =>
                 FileDatabase(folder, getId)
                     .getIndexData(index)
-                    .then(indexData => Object.values(indexData))
-                    .then(ids => lodash.chunk(ids, size)[page - 1])
-                    .then(ids => ids.map(id => FileDatabase(folder, getId).getItem(id)))
-                    .then(ps => Promise.all(ps) as Promise<T[]>)),
+                    .map(indexData => Object.values(indexData))
+                    .map(ids => sort === "asc" ? ids : ids.reverse())
+                    .get())
+            .then(ids => lodash.chunk(ids, size)[page - 1])
+            .then(group => group.map(id => FileDatabase(folder, getId).getItem(id)))
+            .then(ps => Promise.all(ps) as Promise<T[]>),
 });
 
 export default FileDatabase;
